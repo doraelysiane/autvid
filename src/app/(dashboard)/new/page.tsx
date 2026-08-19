@@ -1,13 +1,92 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { UploadCloud, Video, Sparkles, Wand2, Music, Image as ImageIcon, Type } from "lucide-react";
-import Link from "next/link";
+import { UploadCloud, Video, Sparkles, Wand2, Music, Image as ImageIcon, Type, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/utils/supabase/client";
 
 export default function NewProjectPage() {
+  const router = useRouter();
+  const supabase = createClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [step, setStep] = useState(1);
+  const [file, setFile] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Configuration state
+  const [level, setLevel] = useState("simple");
+  const [subtitleStyle, setSubtitleStyle] = useState("hormozi");
+  const [format, setFormat] = useState("9:16");
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      setFile(e.target.files[0]);
+      setStep(2);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!file) return;
+    setIsSubmitting(true);
+
+    try {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!userData.user) throw new Error("Not authenticated");
+
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${Math.random()}.${fileExt}`;
+      const filePath = `${userData.user.id}/${fileName}`;
+
+      // 1. Upload to Supabase Storage
+      const { error: uploadError } = await supabase.storage
+        .from('raw_videos')
+        .upload(filePath, file);
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from('raw_videos')
+        .getPublicUrl(filePath);
+
+      // 2. Create Project in DB
+      const { data: projectData, error: dbError } = await supabase
+        .from('projects')
+        .insert({
+          user_id: userData.user.id,
+          title: file.name,
+          video_url: publicUrlData.publicUrl,
+          edit_level: level,
+          subtitle_style: subtitleStyle,
+          output_format: format,
+          status: 'processing'
+        })
+        .select()
+        .single();
+
+      if (dbError) throw dbError;
+
+      // 3. Create Job in DB to trigger worker
+      const { error: jobError } = await supabase
+        .from('jobs')
+        .insert({
+          project_id: projectData.id,
+          status: 'pending'
+        });
+
+      if (jobError) throw jobError;
+
+      // 4. Redirect to project page
+      router.push(`/dashboard/project/${projectData.id}`);
+    } catch (error) {
+      console.error("Error creating project:", error);
+      alert("Une erreur est survenue lors de la création du projet.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <div className="max-w-4xl mx-auto flex flex-col h-[calc(100vh-8rem)]">
@@ -23,14 +102,29 @@ export default function NewProjectPage() {
         <StepIndicator active={step >= 2} number={2} label="Configuration" />
       </div>
 
-      <div className="flex-1 bg-card border border-border rounded-3xl p-8 overflow-y-auto">
+      <div className="flex-1 bg-card border border-border rounded-3xl p-8 overflow-y-auto relative">
+        {isSubmitting && (
+          <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center rounded-3xl">
+            <Loader2 className="w-12 h-12 text-primary animate-spin mb-4" />
+            <h3 className="text-xl font-bold">Upload en cours...</h3>
+            <p className="text-muted-foreground">Veuillez patienter pendant l'envoi de votre vidéo.</p>
+          </div>
+        )}
+
         {step === 1 ? (
           <motion.div
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             className="h-full flex flex-col items-center justify-center border-2 border-dashed border-border rounded-2xl bg-background/50 hover:bg-muted/50 transition-colors cursor-pointer group"
-            onClick={() => setStep(2)}
+            onClick={() => fileInputRef.current?.click()}
           >
+            <input 
+              type="file" 
+              accept="video/mp4,video/quicktime" 
+              className="hidden" 
+              ref={fileInputRef}
+              onChange={handleFileChange}
+            />
             <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
               <UploadCloud className="w-8 h-8 text-primary" />
             </div>
@@ -46,6 +140,19 @@ export default function NewProjectPage() {
             animate={{ opacity: 1, x: 0 }}
             className="flex flex-col gap-8"
           >
+            <div className="p-4 bg-muted/50 rounded-xl flex items-center justify-between border border-border">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
+                  <Video className="w-5 h-5 text-primary" />
+                </div>
+                <div>
+                  <p className="font-medium">{file?.name}</p>
+                  <p className="text-xs text-muted-foreground">{(file!.size / (1024 * 1024)).toFixed(2)} MB</p>
+                </div>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setStep(1)}>Modifier</Button>
+            </div>
+
             {/* Niveau de montage */}
             <section>
               <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
@@ -57,19 +164,22 @@ export default function NewProjectPage() {
                   title="Simple"
                   description="Sous-titres animés et textes d'accroche."
                   icon={<Video className="w-5 h-5" />}
-                  selected={true}
+                  selected={level === "simple"}
+                  onClick={() => setLevel("simple")}
                 />
                 <LevelCard
                   title="Moyen"
                   description="Niveau Simple + Emojis et Effets sonores."
                   icon={<Music className="w-5 h-5" />}
-                  selected={false}
+                  selected={level === "moyen"}
+                  onClick={() => setLevel("moyen")}
                 />
                 <LevelCard
                   title="Complet"
                   description="Niveau Moyen + B-roll et images."
                   icon={<ImageIcon className="w-5 h-5" />}
-                  selected={false}
+                  selected={level === "complet"}
+                  onClick={() => setLevel("complet")}
                 />
               </div>
             </section>
@@ -81,18 +191,24 @@ export default function NewProjectPage() {
                 2. Style des sous-titres
               </h3>
               <div className="grid md:grid-cols-3 gap-4">
-                <div className="p-4 rounded-xl border-2 border-primary bg-primary/5 cursor-pointer text-center flex flex-col items-center justify-center h-24">
-                  <span className="font-black text-2xl uppercase tracking-tighter text-white drop-shadow-lg" style={{ textShadow: "2px 2px 0 #000" }}>Hormozi</span>
-                  <span className="text-xs text-muted-foreground mt-2">Impact & Couleurs</span>
-                </div>
-                <div className="p-4 rounded-xl border border-border bg-card hover:border-primary/50 cursor-pointer text-center flex flex-col items-center justify-center h-24">
-                  <span className="font-semibold text-xl bg-yellow-400 text-black px-2 py-0.5 rounded">MrBeast</span>
-                  <span className="text-xs text-muted-foreground mt-2">Dynamique & Fond</span>
-                </div>
-                <div className="p-4 rounded-xl border border-border bg-card hover:border-primary/50 cursor-pointer text-center flex flex-col items-center justify-center h-24">
-                  <span className="font-serif italic text-xl text-white">Cinématique</span>
-                  <span className="text-xs text-muted-foreground mt-2">Élégant & Minimaliste</span>
-                </div>
+                <StyleCard 
+                  name="Hormozi" 
+                  desc="Impact & Couleurs" 
+                  selected={subtitleStyle === "hormozi"} 
+                  onClick={() => setSubtitleStyle("hormozi")} 
+                />
+                <StyleCard 
+                  name="MrBeast" 
+                  desc="Dynamique & Fond" 
+                  selected={subtitleStyle === "mrbeast"} 
+                  onClick={() => setSubtitleStyle("mrbeast")} 
+                />
+                <StyleCard 
+                  name="Cinématique" 
+                  desc="Élégant & Minimaliste" 
+                  selected={subtitleStyle === "cinematique"} 
+                  onClick={() => setSubtitleStyle("cinematique")} 
+                />
               </div>
             </section>
 
@@ -103,25 +219,17 @@ export default function NewProjectPage() {
                 3. Format de sortie
               </h3>
               <div className="flex gap-4">
-                <div className="w-24 h-32 rounded-xl border-2 border-primary bg-primary/5 flex items-center justify-center font-medium cursor-pointer">
-                  9:16
-                </div>
-                <div className="w-32 h-32 rounded-xl border border-border bg-card flex items-center justify-center font-medium cursor-pointer hover:border-primary/50 transition-colors">
-                  1:1
-                </div>
-                <div className="w-48 h-32 rounded-xl border border-border bg-card flex items-center justify-center font-medium cursor-pointer hover:border-primary/50 transition-colors">
-                  16:9
-                </div>
+                <FormatCard format="9:16" selected={format === "9:16"} onClick={() => setFormat("9:16")} />
+                <FormatCard format="1:1" selected={format === "1:1"} onClick={() => setFormat("1:1")} />
+                <FormatCard format="16:9" selected={format === "16:9"} onClick={() => setFormat("16:9")} />
               </div>
             </section>
 
             <div className="mt-auto pt-6 flex justify-between items-center border-t border-border">
               <Button variant="ghost" onClick={() => setStep(1)}>Retour</Button>
-              <Button size="lg" asChild>
-                <Link href="/dashboard/project/temp-123">
-                  Générer ma vidéo
-                  <Sparkles className="w-4 h-4 ml-2" />
-                </Link>
+              <Button size="lg" onClick={handleSubmit} disabled={isSubmitting}>
+                {isSubmitting ? "Création..." : "Générer ma vidéo"}
+                {!isSubmitting && <Sparkles className="w-4 h-4 ml-2" />}
               </Button>
             </div>
           </motion.div>
@@ -142,14 +250,33 @@ function StepIndicator({ active, number, label }: { active: boolean; number: num
   );
 }
 
-function LevelCard({ title, description, icon, selected }: { title: string; description: string; icon: React.ReactNode; selected: boolean }) {
+function LevelCard({ title, description, icon, selected, onClick }: { title: string; description: string; icon: React.ReactNode; selected: boolean; onClick: () => void }) {
   return (
-    <div className={`p-5 rounded-2xl border-2 cursor-pointer transition-all ${selected ? 'border-primary bg-primary/5' : 'border-border bg-background hover:border-primary/50'}`}>
+    <div onClick={onClick} className={`p-5 rounded-2xl border-2 cursor-pointer transition-all ${selected ? 'border-primary bg-primary/5' : 'border-border bg-background hover:border-primary/50'}`}>
       <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-4 ${selected ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>
         {icon}
       </div>
       <h4 className="font-bold mb-1">{title}</h4>
       <p className="text-sm text-muted-foreground">{description}</p>
+    </div>
+  );
+}
+
+function StyleCard({ name, desc, selected, onClick }: { name: string; desc: string; selected: boolean; onClick: () => void }) {
+  return (
+    <div onClick={onClick} className={`p-4 rounded-xl border-2 cursor-pointer text-center flex flex-col items-center justify-center h-24 transition-all ${selected ? 'border-primary bg-primary/5' : 'border-border bg-card hover:border-primary/50'}`}>
+      <span className={`font-bold text-xl ${name === 'Hormozi' ? 'uppercase tracking-tighter text-white drop-shadow-lg' : name === 'MrBeast' ? 'bg-yellow-400 text-black px-2 py-0.5 rounded' : 'font-serif italic text-white'}`} style={name === 'Hormozi' ? { textShadow: "2px 2px 0 #000" } : {}}>
+        {name}
+      </span>
+      <span className="text-xs text-muted-foreground mt-2">{desc}</span>
+    </div>
+  );
+}
+
+function FormatCard({ format, selected, onClick }: { format: string; selected: boolean; onClick: () => void }) {
+  return (
+    <div onClick={onClick} className={`w-24 h-32 rounded-xl border-2 flex items-center justify-center font-medium cursor-pointer transition-all ${selected ? 'border-primary bg-primary/5' : 'border-border bg-card hover:border-primary/50'} ${format === '1:1' ? 'w-32' : format === '16:9' ? 'w-48' : ''}`}>
+      {format}
     </div>
   );
 }
