@@ -7,7 +7,8 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
-  const { error, message } = await searchParams;
+  const { error, message, mode } = await searchParams;
+  const isLogin = mode === 'login';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
@@ -16,9 +17,13 @@ export default async function LoginPage({
           <div className="w-12 h-12 bg-primary rounded-xl flex items-center justify-center mb-2">
             <Play className="w-6 h-6 text-primary-foreground fill-current" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Bienvenue sur Autvid</h1>
+          <h1 className="text-2xl font-bold tracking-tight">
+            {isLogin ? 'Connexion' : 'Créer un compte'}
+          </h1>
           <p className="text-sm text-muted-foreground">
-            Connectez-vous pour commencer à monter vos vidéos
+            {isLogin 
+              ? 'Connectez-vous pour accéder à vos projets' 
+              : 'Créez votre compte gratuit pour commencer à monter'}
           </p>
         </div>
 
@@ -48,9 +53,28 @@ export default async function LoginPage({
           {error && <p className="text-sm text-destructive">{error}</p>}
           {message && <p className="text-sm text-green-500">{message}</p>}
           
-          <div className="flex flex-col gap-2 mt-4">
-            <Button type="submit" formAction={login} className="w-full">Se connecter</Button>
-            <Button type="submit" formAction={signup} variant="outline" className="w-full">Créer un compte</Button>
+          <div className="flex flex-col gap-4 mt-4">
+            <Button type="submit" formAction={isLogin ? login : signup} className="w-full">
+              {isLogin ? 'Se connecter' : 'Créer mon compte'}
+            </Button>
+            
+            <div className="text-center text-sm">
+              {isLogin ? (
+                <p className="text-muted-foreground">
+                  Pas encore de compte ?{' '}
+                  <Link href="/login?mode=signup" className="text-primary hover:underline">
+                    S'inscrire
+                  </Link>
+                </p>
+              ) : (
+                <p className="text-muted-foreground">
+                  Déjà un compte ?{' '}
+                  <Link href="/login?mode=login" className="text-primary hover:underline">
+                    Se connecter
+                  </Link>
+                </p>
+              )}
+            </div>
           </div>
         </form>
       </div>
