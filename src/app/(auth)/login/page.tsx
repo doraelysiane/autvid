@@ -1,6 +1,7 @@
 import { login, signup } from './actions'
 import { Button } from '@/components/ui/button'
 import { Play } from 'lucide-react'
+import Link from 'next/link'
 
 export default async function LoginPage({
   searchParams,
